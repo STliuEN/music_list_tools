@@ -14,7 +14,7 @@ if [[ "${1:-}" == "--" ]]; then
     shift
 fi
 if [[ $# -lt 1 ]]; then
-    printf 'Usage: pnpm run model:download -- HTDemucs4 [--source modelscope|huggingface|hf-mirror]\n' >&2
+    printf 'Usage: pnpm run model:download -- MODEL_ID [--source modelscope|huggingface|hf-mirror]\n' >&2
     exit 2
 fi
 

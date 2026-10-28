@@ -18,8 +18,8 @@
 
 详细路线和分阶段验收见 [development_plan.md](development_plan.md)。当前接手顺序：
 
-1. 阶段 0：默认在 WSL/Linux x86_64 构建。项目内 Python、便携 FFmpeg、缓存和 Pymss CUDA 后端已部署；`pnpm run backend:check` 与 24 项项目测试通过，检查识别 RTX 5070 Ti。四轨模型 `HTDemucs4` 已预下载；人声/伴奏模型 `bs_roformer_voc_hyperacev2` 尚未下载。pnpm 管理项目命令。手动交互 shell 用 `pnpm start`，当前终端激活用 `source scripts/project_env.sh`。尚未在目标 Windows 原生环境执行部署。所有后续操作继续限定在当前项目根目录，不改系统 Python、全局 PATH 或用户目录。
-2. 阶段 1：等待用户提供歌曲。将音频放入 `input/` 后执行 `pnpm run separate -- input/song.wav`，验证四轨输出、manifest 和日志；之后再下载并验证人声模型。
+1. 阶段 0：默认在 WSL/Linux x86_64 构建。项目内 Python、便携 FFmpeg、缓存和 Pymss CUDA 后端已部署；`pnpm run backend:check` 与 28 项项目测试通过，检查识别 RTX 5070 Ti。四轨模型 `HTDemucs4` 已预下载；人声/伴奏模型 `bs_roformer_voc_hyperacev2` 尚未下载。pnpm 管理项目命令。手动交互 shell 用 `pnpm start`，当前终端激活用 `source scripts/project_env.sh`。尚未在目标 Windows 原生环境执行部署。所有后续操作继续限定在当前项目根目录，不改系统 Python、全局 PATH 或用户目录。
+2. 阶段 1：`input/hibana.mp4`（H.264 视频 + AAC 双声道音频，约 203 秒）已完成真实四轨分离验收；输出、manifest、日志和时长一致性均已核对。任务目录：`runs/20261028T130856Z-hibana-e2ccde4bb6-838bbc/`。之后再下载并验证人声模型。
 3. 阶段 2：开发共用的 SQLite dispatcher、项目内缓存和跨进程 GPU 锁；CLI 作为最早的调试入口。
 4. 阶段 3：按实际兼容性逐步接入 audio-separator、Demucs 和必要时的 MSST。
 5. 阶段 4：通过 CLI 和 MCP 向同一个 dispatcher 提交任务，验证 Agent/MCP 入口无法绕过 GPU 锁。

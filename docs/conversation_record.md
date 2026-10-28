@@ -43,4 +43,4 @@
 - WSL 环境保存在 `envs/linux-x86_64/`，便携 FFmpeg 保存在 `tooling/ffmpeg/linux-x86_64/`，部署产物与缓存留在项目根目录内。
 - 使用 `pnpm start` 打开已激活的交互式 Bash 子 shell，或在当前 Bash 终端运行 `source scripts/project_env.sh`。
 - WSL/Linux 项目内 Pymss CUDA 后端已安装并通过 `pnpm run backend:check`；PyTorch 为 2.9.1+cu128，CUDA 12.8。四轨模型 `HTDemucs4` 已预下载；人声模型 `bs_roformer_voc_hyperacev2` 尚未下载。
-- 已新增 `app/separate.py`、Pymss CUDA 后端安装器和 pnpm 分轨入口；默认运行命令为 `pnpm run separate -- input/song.wav`。当前 `input/` 没有用户歌曲，因此还未完成真实推理验收；准备好歌曲后检查输出 stems、日志和 manifest。
+- 已新增 `app/separate.py`、Pymss CUDA 后端安装器和 pnpm 分轨入口；默认运行命令为 `pnpm run separate -- input/song.wav`。`input/hibana.mp4`（H.264 + AAC，约 203 秒）已完成真实四轨推理；四条输出时长一致，原视频哈希未变化。任务清单位于 `runs/20261028T130856Z-hibana-e2ccde4bb6-838bbc/manifest.json`。

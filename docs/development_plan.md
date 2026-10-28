@@ -9,7 +9,7 @@
 - 应用代码、Python 环境、便携工具、模型权重、缓存、输入副本、运行结果、日志和数据库均放在项目目录内。
 - 禁止为了本项目向系统 Python、全局 PATH、用户级模型缓存或其他项目目录安装依赖或写入运行数据。GPU 驱动是已有系统前置条件，不由本项目安装或修改。
 - subprocess 的缓存环境变量只在项目启动器或子进程环境中设置，指向项目内 `cache/`。运行时检查真实写入路径，避免依赖默认写入 `%APPDATA%`、用户目录或系统临时目录。
-- 对外部音频先复制到 `input/` 再处理；工作流生成的文件限定在 `runs/`、`outputs/`、`cache/` 和 `logs/`。数据库和锁文件也放在项目内。
+- 对外部音频或带音轨的视频先复制到 `input/` 再处理；工作流生成的文件限定在 `runs/`、`outputs/`、`cache/` 和 `logs/`。数据库和锁文件也放在项目内。
 - `agent` 和 MCP 是调度入口，不直接并行启动模型。所有入口必须提交到同一个 dispatcher 和任务队列，由 dispatcher 控制 GPU 锁、状态和重试。
 - MCP 服务端及其示例配置保存在项目内。将服务注册到某个 Agent/MCP Host 通常需要改动 Host 自身配置；该集成只提供可复制的项目路径示例，未经单独明确要求不自动修改项目目录之外的配置。
 - 商业在线服务仅供人工质量对比，不纳入本地 Worker，也不自动上传用户音频。
@@ -21,7 +21,7 @@
   app/                  调度核心、Worker 适配器、CLI、MCP 服务端
   envs/                 项目专用 Python 环境（按引擎隔离）
   tooling/              项目内便携工具，例如 FFmpeg
-  input/                用户主动放入或复制的输入音频、短测试样本
+  input/                用户主动放入或复制的输入音频、带音轨视频和短测试样本
   models/               项目专用模型权重和模型配置
   cache/                音频转换、模型及推理缓存；GPU 锁文件
   runs/                 每次任务、模型原始输出和 manifest
@@ -183,7 +183,7 @@ configs/                 project.yaml, engines/, workflows/
 
 先完成阶段 0 与阶段 1：把本机依赖和缓存限制在项目目录内，然后用一段短样本完成 Pymss 人声与四轨基准。此时同步确定 Worker、任务和 manifest 的字段；通过短测后再实现 SQLite dispatcher。MCP 设计在核心接口阶段冻结，MCP 服务端可在调度核心稳定后交付，避免入口层绕过队列或 GPU 锁。
 
-当前仓库提供 `scripts/doctor.py` 作为阶段 0 的只读诊断入口，并以单元测试验证项目根目录与归档解包边界。WSL/Linux x86_64 的项目内 Python、锁定哈希的 LGPL FFmpeg/ffprobe、缓存路径和 Pymss CUDA 后端均已部署；后端检查识别到 RTX 5070 Ti，24 项测试通过。四轨模型 `HTDemucs4` 已下载到项目 `models/`。运行入口为 `pnpm run env:deploy`、`pnpm run env:verify`、`pnpm run doctor`、`pnpm test`；`pnpm start` 打开已激活的 Bash 子 shell，当前 shell 手动激活命令为 `source scripts/project_env.sh`。真实短音频推理仍待用户提供歌曲后验收；人声模型尚未下载。
+当前仓库提供 `scripts/doctor.py` 作为阶段 0 的只读诊断入口，并以单元测试验证项目根目录与归档解包边界。WSL/Linux x86_64 的项目内 Python、锁定哈希的 LGPL FFmpeg/ffprobe、缓存路径和 Pymss CUDA 后端均已部署；后端检查识别到 RTX 5070 Ti，28 项测试通过。四轨模型 `HTDemucs4` 已下载到项目 `models/`。运行入口为 `pnpm run env:deploy`、`pnpm run env:verify`、`pnpm run doctor`、`pnpm test`；`pnpm start` 打开已激活的 Bash 子 shell，当前 shell 手动激活命令为 `source scripts/project_env.sh`。`input/hibana.mp4` 已完成真实分轨验收；人声模型尚未下载。
 
 ## 交接时需要记录
 

@@ -21,7 +21,7 @@
 
 ## 目录约定
 
-- `input/`：待处理音频；建议先放 30–60 秒测试片段。
+- `input/`：待处理音频或带音轨的视频（例如 MP4）；建议先放 30–60 秒测试片段。
 - `models/`：模型权重或模型缓存位置。
 - `cache/`：按音频哈希、模型版本和参数生成的结果缓存。
 - `runs/`：每次任务的中间结果和 manifest。
@@ -32,13 +32,13 @@
 
 ## 当前状态
 
-目前已完成调研、WSL/Linux x86_64 项目内 Python、便携 FFmpeg/ffprobe 和 Pymss CUDA 后端部署，并实现分轨 CLI、GPU 单任务锁、运行日志和 manifest。`pnpm run backend:check` 已通过，识别到 RTX 5070 Ti；默认四轨模型 `HTDemucs4` 已下载到项目 `models/`。人声/伴奏模型 `bs_roformer_voc_hyperacev2` 尚未下载。当前 `input/` 没有歌曲，因此真实音乐推理尚未验收；Windows 原生环境也未部署。
+目前已完成调研、WSL/Linux x86_64 项目内 Python、便携 FFmpeg/ffprobe 和 Pymss CUDA 后端部署，并实现分轨 CLI、GPU 单任务锁、运行日志和 manifest。`pnpm run backend:check` 已通过，识别到 RTX 5070 Ti；六轨候选 `BS-Roformer-SW` 已下载并设为默认模型。`input/hibana.mp4` 已完成六轨 CUDA 推理与轨道名、时长、采样率验收，结果位于 `runs/20261028T135516Z-hibana-e2ccde4bb6-f7ffea/`。这次验收确认了运行完整性，不代表主观音质排名；Windows 原生环境尚未部署。
 
 后续默认以 WSL/Linux x86_64 为主要构建和运行环境；项目命令通过锁定为 pnpm 11.28.5 的 pnpm 入口执行，实际隔离环境仍是 `envs/linux-x86_64/` 中的 Python venv。项目不安装 Node 依赖，也不需要运行 `pnpm install`。
 
 ## 环境诊断
 
-从项目根目录运行 `python scripts/doctor.py` 可查看 Python、GPU、FFmpeg/ffprobe、输入音频数量、项目目录边界和磁盘空间。添加 `--json` 可输出机器可读报告；阶段 0 所需工具或 GPU 缺失时命令以非零状态退出。运行 `python -m unittest discover -s tests -v` 可执行不依赖模型的项目路径边界测试。诊断和测试均不安装依赖或修改系统配置。
+从项目根目录运行 `python scripts/doctor.py` 可查看 Python、GPU、FFmpeg/ffprobe、`input/` 文件数量、项目目录边界和磁盘空间。数量统计会排除 `.gitkeep` 与 Windows `Zone.Identifier` 下载元数据。添加 `--json` 可输出机器可读报告；阶段 0 所需工具或 GPU 缺失时命令以非零状态退出。运行 `python -m unittest discover -s tests -v` 可执行不依赖模型的项目路径边界测试。诊断和测试均不安装依赖或修改系统配置。
 
 ## 项目内部署
 
@@ -48,11 +48,20 @@ WSL/Linux 手动启动：在项目根目录执行 `pnpm start`，它会打开一
 
 ## 安装后端与运行分轨
 
-后端尚未部署时，在项目根目录执行 `pnpm run backend:install`。脚本在 `envs/linux-x86_64/` 中安装固定版本 PyTorch 2.9.1 CUDA 12.8、torchvision 0.24.1 和 Pymss 2.1.12；pip 临时文件和包缓存指向项目 `cache/`。不会安装系统 CUDA Toolkit 或系统级软件。本项目当前环境已经安装；可执行 `pnpm run backend:check` 复核 CUDA 可用性。
+如需在新环境安装后端，在项目根目录执行 `pnpm run backend:install`。脚本在 `envs/linux-x86_64/` 中安装固定版本 PyTorch 2.9.1 CUDA 12.8、torchvision 0.24.1 和 Pymss 2.1.12；pip 临时文件和包缓存指向项目 `cache/`。不会安装系统 CUDA Toolkit 或系统级软件。本项目当前环境已经安装；可执行 `pnpm run backend:check` 复核 CUDA 可用性。
 
-把待处理歌曲放到项目 `input/`，默认执行四轨分离：`pnpm run separate -- input/歌曲文件.wav`。`HTDemucs4` 权重当前已预下载；缺少模型文件时，可先执行 `pnpm run model:download -- HTDemucs4`，分轨命令本身不会自动下载模型。四轨输出为 vocals、drums、bass、other。人声/伴奏模型可这样运行：先执行 `pnpm run model:download -- bs_roformer_voc_hyperacev2`，再运行 `pnpm run separate -- --model bs_roformer_voc_hyperacev2 input/歌曲文件.wav`。可用 `pnpm run separate:models` 查看允许使用的模型。
+把待处理歌曲或视频放到项目 `input/`。默认六轨候选是 `BS-Roformer-SW`，先下载约 699 MB 权重，再运行：
 
-每次任务在 `runs/<job_id>/` 保存 Pymss 日志、输入哈希、模型、设备、输出文件哈希和状态 manifest。GPU 文件锁使不同终端的推理并发保持为 1；输入只接受项目内 `input/` 的普通音频文件。输出路径由程序生成，不覆盖或删除现有任务结果。Pymss 固定版本和 CUDA wheel 约束记录在 [requirements-pymss.txt](requirements-pymss.txt)；模型权重按模型提供方的许可分别管理。
+```bash
+pnpm run model:download:six-stem
+pnpm run separate -- input/歌曲文件.wav
+```
+
+默认输出 vocals、guitar、bass、drums、other、piano；这是效果优先的六轨候选，尚待用 Hibana 与其他六轨模型做实际试听对比。可用 `pnpm run separate:models` 查看模型。轻量六轨基线可用 `pnpm run model:download -- HTDemucs4_6stems` 并通过 `pnpm run separate -- --model HTDemucs4_6stems input/歌曲文件.wav` 运行；也可比较 `logic_bs_roformer`。旧四轨模型 `HTDemucs4` 和人声/伴奏模型 `bs_roformer_voc_hyperacev2` 仍保留，可单独下载后显式指定。
+
+MP4 等带音轨的视频也可以直接传入：`pnpm run separate -- input/视频文件.mp4`。程序先用项目内 FFprobe 检查音频流，再用项目内 FFmpeg 抽取第一条音轨为任务目录中的 32-bit float WAV；视频画面会被忽略，原始文件不会被修改。FFmpeg 能读取的封装和编码通常都可用，最终以文件是否含可解码音频流为准。所有模型都必须先经 `pnpm run model:download -- MODEL_ID` 下载到项目 `models/`；推理入口会校验 checkpoint 和 YAML，缺失时立即报错，不会隐式下载。
+
+每次任务在 `runs/<job_id>/` 保存原始输入媒体信息、FFmpeg 抽取日志、解码 WAV、Pymss 日志、模型、设备、输出文件哈希和状态 manifest。解码 WAV 是 32-bit float PCM，会额外占用项目磁盘空间；长视频处理前请预留空间。GPU 文件锁使不同终端的推理并发保持为 1；输入只接受项目内 `input/` 的普通文件，且必须含可解码音频流。输出路径由程序生成，不覆盖或删除现有任务结果。Pymss 固定版本和 CUDA wheel 约束记录在 [requirements-pymss.txt](requirements-pymss.txt)；模型权重按模型提供方的许可分别管理。
 
 ## 部署与调度边界
 

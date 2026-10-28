@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.doctor import PROJECT_ROOT, _project_tool, is_within_project
+from scripts.doctor import PROJECT_ROOT, _input_file_count, _project_tool, is_within_project
 from scripts.bootstrap import DeploymentError, _archive_parts, _extract_tar, _extract_zip, project_path
 
 
@@ -56,6 +56,24 @@ class ProjectToolTests(unittest.TestCase):
 
         with patch("scripts.doctor.platform.system", return_value="Linux"):
             self.assertIsNone(_project_tool("ffmpeg", self.root))
+
+
+class InputMediaTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="doctor-input-test-", dir=PROJECT_ROOT / "cache"))
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def test_input_file_count_includes_video_and_unknown_extensions(self):
+        input_dir = self.root / "input"
+        nested_dir = input_dir / "nested"
+        nested_dir.mkdir(parents=True)
+        (input_dir / "song.wav").write_bytes(b"audio")
+        (input_dir / "clip.mp4").write_bytes(b"video with audio")
+        (input_dir / "clip.mp4:Zone.Identifier").write_text("download metadata", encoding="utf-8")
+        (input_dir / ".gitkeep").write_text("", encoding="utf-8")
+        (nested_dir / "download.bin").write_bytes(b"unclassified media")
+
+        self.assertEqual(_input_file_count(input_dir, self.root), 3)
 
 
 class DeploymentBoundaryTests(unittest.TestCase):

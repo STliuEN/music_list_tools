@@ -1,6 +1,7 @@
 import hashlib
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 import wave
@@ -12,6 +13,9 @@ from app.separate import (
     SeparationError,
     _probe_audio,
     _validate_stem_alignment,
+    _validate_stem_names,
+    _ensure_model_assets,
+    build_audio_decode_command,
     build_pymss_command,
     execute_separation,
     project_environment,
@@ -49,6 +53,11 @@ class SeparationTestCase(unittest.TestCase):
             "state/pymss-plugins",
         ):
             (self.root / relative).mkdir(parents=True, exist_ok=True)
+        for spec in MODEL_SPECS.values():
+            for relative in spec["model_files"]:
+                asset = self.root / "models" / relative
+                asset.parent.mkdir(parents=True, exist_ok=True)
+                asset.write_bytes(b"test-only model placeholder")
         self.audio = self.root / "input" / "short test.wav"
         self.audio.write_bytes(b"small test audio placeholder")
 
@@ -75,14 +84,22 @@ class InputBoundaryTests(SeparationTestCase):
         with self.assertRaisesRegex(SeparationError, "符号链接"):
             resolve_audio_input(alias, self.root)
 
-    def test_unsupported_file_type_is_rejected(self):
-        text = self.root / "input" / "notes.txt"
-        text.write_text("not audio", encoding="utf-8")
-        with self.assertRaisesRegex(SeparationError, "扩展名"):
-            resolve_audio_input(text, self.root)
+    def test_unlisted_extension_is_allowed_for_media_probe(self):
+        audio = self.root / "input" / "downloaded-video.mp4"
+        audio.write_bytes(b"format validation is performed by ffprobe")
+        self.assertEqual(resolve_audio_input(audio, self.root), audio)
 
 
 class CommandAndEnvironmentTests(SeparationTestCase):
+    def test_audio_decode_command_selects_audio_and_refuses_overwrite(self):
+        output = self.root / "runs" / "job" / "decoded_audio.wav"
+        command = build_audio_decode_command(self.audio, output, self.root)
+        self.assertEqual(command[0], str(self.root / "tooling/ffmpeg/linux-x86_64/bin/ffmpeg"))
+        self.assertIn("0:a:0", command)
+        self.assertIn("pcm_f32le", command)
+        self.assertIn("-n", command)
+        self.assertEqual(command[-1], str(output))
+
     def test_command_uses_allowlisted_model_and_cuda(self):
         output_dir = self.root / "runs" / "job" / "stems"
         command = build_pymss_command(self.audio, output_dir, "HTDemucs4", self.root)
@@ -119,6 +136,15 @@ class CommandAndEnvironmentTests(SeparationTestCase):
 
 
 class SeparationExecutionTests(SeparationTestCase):
+    def _mock_decoder(self, input_path, output_path, log_path, root):
+        output_path.write_bytes(b"mock decoded WAV data")
+        log_path.write_text("mock FFmpeg extraction\n", encoding="utf-8")
+        return {
+            "bytes": output_path.stat().st_size,
+            "sha256": hashlib.sha256(output_path.read_bytes()).hexdigest(),
+            "media": {"sample_rate": 44100, "channels": 2, "duration_seconds": 1.0},
+        }
+
     def test_project_ffprobe_reads_audio_metadata(self):
         audio = self.temp_root / "ffprobe-smoke.wav"
         with wave.open(str(audio), "wb") as output:
@@ -130,14 +156,98 @@ class SeparationExecutionTests(SeparationTestCase):
         info = _probe_audio(audio, PROJECT_ROOT)
         self.assertEqual(info["sample_rate"], 44100)
         self.assertEqual(info["channels"], 2)
+        self.assertEqual(info["codec_name"], "pcm_s16le")
+        self.assertIn("wav", info["container_format"])
+        self.assertFalse(info["has_video"])
         self.assertAlmostEqual(info["duration_seconds"], 1.0, places=3)
+
+    def test_ffprobe_rejects_file_without_audio_stream(self):
+        text = self.temp_root / "notes.txt"
+        text.write_text("not an audio or video container", encoding="utf-8")
+        with self.assertRaisesRegex(SeparationError, "ffprobe 无法读取音频|没有可读取的音频流"):
+            _probe_audio(text, PROJECT_ROOT)
+
+    def test_ffmpeg_extracts_mp4_audio_and_pymss_loads_decoded_wav(self):
+        source = self.temp_root / "test-audio.wav"
+        video = self.temp_root / "test-video.mp4"
+        decoded = self.temp_root / "decoded-audio.wav"
+        with wave.open(str(source), "wb") as output:
+            output.setnchannels(2)
+            output.setsampwidth(2)
+            output.setframerate(44100)
+            output.writeframes(b"\0\0\x10\0" * 44100)
+
+        ffmpeg = PROJECT_ROOT / "tooling/ffmpeg/linux-x86_64/bin/ffmpeg"
+        python = PROJECT_ROOT / "envs/linux-x86_64/bin/python"
+        project_env = project_environment(PROJECT_ROOT)
+        make_video = subprocess.run(
+            [
+                str(ffmpeg),
+                "-nostdin",
+                "-hide_banner",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=64x64:r=4:d=1",
+                "-i",
+                str(source),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "-n",
+                str(video),
+            ],
+            cwd=PROJECT_ROOT,
+            env=project_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if make_video.returncode != 0:
+            self.skipTest(f"本机 FFmpeg 没有可用的 MP4 测试编码器：{make_video.stderr.strip()}")
+
+        source_info = _probe_audio(video, PROJECT_ROOT)
+        self.assertTrue(source_info["has_video"])
+        self.assertIn("mp4", source_info["container_format"])
+        decode_command = build_audio_decode_command(video, decoded, PROJECT_ROOT)
+        subprocess.run(
+            decode_command,
+            cwd=PROJECT_ROOT,
+            env=project_env,
+            capture_output=True,
+            check=True,
+        )
+        decoded_info = _probe_audio(decoded, PROJECT_ROOT)
+        self.assertFalse(decoded_info["has_video"])
+        subprocess.run(
+            [
+                str(python),
+                "-c",
+                "from pymss.audio_io import load_audio; import sys; audio, rate = load_audio(sys.argv[1]); assert audio.size > 0 and rate > 0",
+                str(decoded),
+            ],
+            cwd=PROJECT_ROOT,
+            env=project_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
 
     def _mock_runner(self, command, env, log_path, root):
         log_path.write_text("mock Pymss run\n", encoding="utf-8")
         output_dir = Path(command[command.index("-o") + 1])
         song_dir = output_dir / self.audio.stem
         song_dir.mkdir(parents=True)
-        for stem in ("vocals", "drums", "bass", "other"):
+        model_id = command[2]
+        for stem in MODEL_SPECS[model_id]["expected_stems"]:
             (song_dir / f"{self.audio.stem}_{stem}.wav").write_bytes(b"placeholder wav bytes")
         return 0
 
@@ -148,6 +258,7 @@ class SeparationExecutionTests(SeparationTestCase):
         ):
             with (
                 patch("app.separate._ensure_project_deployment"),
+                patch("app.separate._decode_input_audio", side_effect=self._mock_decoder),
                 patch("app.separate.check_backend", return_value={"gpu_name": "test GPU"}),
                 patch("app.separate._run_process", side_effect=self._mock_runner),
             ):
@@ -158,10 +269,31 @@ class SeparationExecutionTests(SeparationTestCase):
         manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["status"], "completed")
         self.assertEqual(manifest["expected_stems"], MODEL_SPECS["HTDemucs4"]["expected_stems"])
+        self.assertEqual(manifest["decoded_audio"]["media"]["sample_rate"], 44100)
         self.assertEqual(len(manifest["outputs"]), 4)
         output = self.root / manifest["outputs"][0]["path"]
         self.assertEqual(manifest["outputs"][0]["sha256"], hashlib.sha256(output.read_bytes()).hexdigest())
         self.assertTrue((run_dir / "pymss.log").is_file())
+
+    def test_six_stem_model_records_all_declared_tracks(self):
+        model_id = "BS-Roformer-SW"
+        with patch(
+            "app.separate._probe_audio",
+            return_value={"sample_rate": 44100, "channels": 2, "duration_seconds": 1.0},
+        ):
+            with (
+                patch("app.separate._ensure_project_deployment"),
+                patch("app.separate._decode_input_audio", side_effect=self._mock_decoder),
+                patch("app.separate.check_backend", return_value={"gpu_name": "test GPU"}),
+                patch("app.separate._run_process", side_effect=self._mock_runner),
+            ):
+                status, run_dir = execute_separation(self.audio, model_id, self.root)
+
+        self.assertEqual(status, 0)
+        manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["model_id"], model_id)
+        self.assertEqual(len(manifest["outputs"]), 6)
+        _validate_stem_names(manifest["expected_stems"], manifest["outputs"])
 
     def test_nonzero_exit_keeps_failed_manifest_and_logs(self):
         def fail(command, env, log_path, root):
@@ -174,6 +306,7 @@ class SeparationExecutionTests(SeparationTestCase):
         ):
             with (
                 patch("app.separate._ensure_project_deployment"),
+                patch("app.separate._decode_input_audio", side_effect=self._mock_decoder),
                 patch("app.separate.check_backend", return_value={"gpu_name": "test GPU"}),
                 patch("app.separate._run_process", side_effect=fail),
             ):
@@ -195,6 +328,31 @@ class SeparationExecutionTests(SeparationTestCase):
         ]
         with self.assertRaisesRegex(SeparationError, "时长不一致"):
             _validate_stem_alignment(input_info, outputs)
+
+    def test_all_multi_stem_models_include_required_instruments(self):
+        required = {"vocals", "guitar", "bass", "drums", "other"}
+        for model_id in ("BS-Roformer-SW", "HTDemucs4_6stems", "logic_bs_roformer"):
+            with self.subTest(model_id=model_id):
+                stems = MODEL_SPECS[model_id]["expected_stems"]
+                self.assertGreaterEqual(len(stems), 5)
+                self.assertTrue(required.issubset(stems))
+
+    def test_stem_name_validation_matches_model_declaration(self):
+        expected = MODEL_SPECS["HTDemucs4_6stems"]["expected_stems"]
+        outputs = [
+            {"path": f"runs/job/stems/decoded_audio/decoded_audio_{stem}.wav"}
+            for stem in expected
+        ]
+        _validate_stem_names(expected, outputs)
+        outputs.pop()
+        with self.assertRaisesRegex(SeparationError, "轨道名称与声明不符"):
+            _validate_stem_names(expected, outputs)
+
+    def test_model_asset_check_fails_closed_without_downloading(self):
+        asset = self.root / "models" / MODEL_SPECS["HTDemucs4_6stems"]["model_files"][0]
+        asset.unlink()
+        with self.assertRaisesRegex(SeparationError, "pnpm run model:download"):
+            _ensure_model_assets("HTDemucs4_6stems", self.root)
 
 
 if __name__ == "__main__":

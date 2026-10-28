@@ -15,20 +15,6 @@ from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PROJECT_DIRS = ("input", "models", "cache", "runs", "outputs", "logs", "state")
-AUDIO_SUFFIXES = {
-    ".aac",
-    ".aiff",
-    ".alac",
-    ".flac",
-    ".m4a",
-    ".mp3",
-    ".ogg",
-    ".opus",
-    ".wav",
-    ".wma",
-}
-
-
 def is_within_project(path: Path, project_root: Path = PROJECT_ROOT) -> bool:
     """Return whether a path resolves inside the project root."""
     root = project_root.resolve()
@@ -118,7 +104,7 @@ def _gpu_status() -> dict[str, Any]:
     return {"available": bool(devices), "path": executable, "devices": devices}
 
 
-def _audio_file_count(directory: Path, project_root: Path) -> int:
+def _input_file_count(directory: Path, project_root: Path) -> int:
     if not directory.is_dir() or not is_within_project(directory, project_root):
         return 0
     return sum(
@@ -126,7 +112,8 @@ def _audio_file_count(directory: Path, project_root: Path) -> int:
         for path in directory.rglob("*")
         if is_within_project(path, project_root)
         and path.is_file()
-        and path.suffix.lower() in AUDIO_SUFFIXES
+        and path.name != ".gitkeep"
+        and not path.name.endswith(":Zone.Identifier")
     )
 
 
@@ -148,6 +135,7 @@ def collect_report(project_root: Path = PROJECT_ROOT) -> dict[str, Any]:
         disk_status = {"error": str(error)}
 
     input_dir = root / "input"
+    input_file_count = _input_file_count(input_dir, root)
     return {
         "project_root": str(root),
         "platform": platform.platform(),
@@ -161,7 +149,8 @@ def collect_report(project_root: Path = PROJECT_ROOT) -> dict[str, Any]:
         },
         "gpu": _gpu_status(),
         "project_directories": project_dirs,
-        "input_audio_files": _audio_file_count(input_dir, root),
+        "input_audio_files": input_file_count,
+        "input_media_files": input_file_count,
         "disk": disk_status,
         "read_only": True,
     }
@@ -188,7 +177,8 @@ def _human_report(report: dict[str, Any]) -> str:
         lines.extend([f"NVIDIA GPU: {device}" for device in gpu["devices"]])
     else:
         lines.append("NVIDIA GPU: not detected via nvidia-smi")
-    lines.append(f"Input audio files: {report['input_audio_files']}")
+    input_files = report.get("input_media_files", report["input_audio_files"])
+    lines.append(f"Input files (excluding repository and download metadata): {input_files}")
     if "free_bytes" in disk:
         lines.append(f"Free disk space: {disk['free_bytes'] / (1024 ** 3):.1f} GiB")
     else:

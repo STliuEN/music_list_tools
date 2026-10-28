@@ -28,9 +28,33 @@ PROJECT_PYTHON = VENV_ROOT / "bin" / "python"
 PYMSS_BINARY = VENV_ROOT / "bin" / "pymss"
 MODEL_DIR = PROJECT_ROOT / "models"
 GPU_LOCK_PATH = PROJECT_ROOT / "state" / "gpu.lock"
-AUDIO_SUFFIXES = {".aac", ".aiff", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"}
+OUTPUT_AUDIO_SUFFIXES = {".aac", ".aiff", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"}
 
 MODEL_SPECS = {
+    "BS-Roformer-SW": {
+        "description": "效果优先六轨候选：vocals、drums、bass、other、guitar、piano；尚待 Hibana 试听对比",
+        "expected_stems": ["vocals", "drums", "bass", "other", "guitar", "piano"],
+        "model_files": [
+            "music_stems/six_stem/BS-Roformer-SW.ckpt",
+            "music_stems/six_stem/BS-Roformer-SW.yaml",
+        ],
+    },
+    "HTDemucs4_6stems": {
+        "description": "轻量六轨基线：vocals、drums、bass、other、guitar、piano",
+        "expected_stems": ["vocals", "drums", "bass", "other", "guitar", "piano"],
+        "model_files": [
+            "music_stems/six_stem/HTDemucs4_6stems.th",
+            "music_stems/six_stem/HTDemucs4_6stems.yaml",
+        ],
+    },
+    "logic_bs_roformer": {
+        "description": "六轨 RoFormer 对比候选：vocals、drums、bass、other、guitar、piano",
+        "expected_stems": ["vocals", "drums", "bass", "other", "guitar", "piano"],
+        "model_files": [
+            "music_stems/six_stem/logic_bs_roformer.ckpt",
+            "music_stems/six_stem/logic_bs_roformer.yaml",
+        ],
+    },
     "HTDemucs4": {
         "description": "四轨分离：vocals、drums、bass、other",
         "expected_stems": ["vocals", "drums", "bass", "other"],
@@ -52,6 +76,9 @@ MODEL_SPECS = {
 
 class SeparationError(RuntimeError):
     """Raised for invalid inputs or a failed local inference run."""
+
+
+DEFAULT_MODEL_ID = "BS-Roformer-SW"
 
 
 def _utc_now() -> str:
@@ -93,9 +120,6 @@ def resolve_audio_input(raw_path: str | Path, project_root: Path = PROJECT_ROOT)
         raise SeparationError("音频必须位于项目 input/ 目录内；请先复制或移动文件到 input/。")
     if not resolved.is_file():
         raise SeparationError(f"输入路径不是普通文件：{resolved}")
-    if resolved.suffix.lower() not in AUDIO_SUFFIXES:
-        supported = ", ".join(sorted(AUDIO_SUFFIXES))
-        raise SeparationError(f"暂不支持此音频扩展名：{resolved.suffix}；支持：{supported}")
     return project_path(resolved, root)
 
 
@@ -133,6 +157,35 @@ def build_pymss_command(
         "cuda",
         "--format",
         "wav",
+    ]
+
+
+def build_audio_decode_command(
+    input_path: Path,
+    output_path: Path,
+    project_root: Path = PROJECT_ROOT,
+) -> list[str]:
+    root = project_root.resolve()
+    ffmpeg = project_path(root / "tooling" / "ffmpeg" / "linux-x86_64" / "bin" / "ffmpeg", root)
+    return [
+        str(ffmpeg),
+        "-nostdin",
+        "-hide_banner",
+        "-v",
+        "error",
+        "-i",
+        str(project_path(input_path, root)),
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-sn",
+        "-dn",
+        "-c:a",
+        "pcm_f32le",
+        "-f",
+        "wav",
+        "-n",
+        str(project_path(output_path, root)),
     ]
 
 
@@ -273,6 +326,20 @@ def download_model(model_id: str, project_root: Path = PROJECT_ROOT, source: str
     return log_path
 
 
+def _ensure_model_assets(model_id: str, project_root: Path = PROJECT_ROOT) -> None:
+    root = project_root.resolve()
+    missing = [
+        (root / "models" / relative).relative_to(root).as_posix()
+        for relative in MODEL_SPECS[model_id]["model_files"]
+        if not project_path(root / "models" / relative, root).is_file()
+    ]
+    if missing:
+        files = ", ".join(missing)
+        raise SeparationError(
+            f"模型 {model_id} 尚未完整下载（缺少：{files}）；请先运行 `pnpm run model:download -- {model_id}`。"
+        )
+
+
 def _write_manifest(run_dir: Path, manifest: dict[str, Any], project_root: Path) -> None:
     root = project_root.resolve()
     safe_run_dir = project_path(run_dir, root)
@@ -321,10 +388,8 @@ def _probe_audio(path: Path, project_root: Path = PROJECT_ROOT) -> dict[str, Any
         str(ffprobe),
         "-v",
         "error",
-        "-select_streams",
-        "a:0",
         "-show_entries",
-        "stream=sample_rate,channels,duration,duration_ts,time_base:format=duration",
+        "stream=codec_type,codec_name,codec_long_name,sample_rate,channels,channel_layout,duration,duration_ts,time_base:format=format_name,duration",
         "-of",
         "json",
         str(path),
@@ -342,13 +407,22 @@ def _probe_audio(path: Path, project_root: Path = PROJECT_ROOT) -> dict[str, Any
         raise SeparationError(f"ffprobe 无法读取音频 {path.relative_to(root)}：{result.stderr.strip()}")
     try:
         report = json.loads(result.stdout)
-        stream = report["streams"][0]
+        streams = report.get("streams", [])
+        audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
+        if not audio_streams:
+            raise SeparationError(f"输入文件没有可读取的音频流：{path.relative_to(root)}")
+        stream = audio_streams[0]
         duration = stream.get("duration", report.get("format", {}).get("duration"))
         if duration is None:
             duration = float(stream["duration_ts"]) * _parse_time_base(stream["time_base"])
         return {
+            "codec_name": stream.get("codec_name"),
+            "codec_long_name": stream.get("codec_long_name"),
+            "container_format": report.get("format", {}).get("format_name"),
             "sample_rate": int(stream["sample_rate"]),
             "channels": int(stream["channels"]),
+            "channel_layout": stream.get("channel_layout"),
+            "has_video": any(stream.get("codec_type") == "video" for stream in streams),
             "duration_seconds": round(float(duration), 6),
         }
     except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
@@ -362,12 +436,12 @@ def _parse_time_base(value: str) -> float:
     return int(numerator) / int(denominator)
 
 
-def _output_files(run_dir: Path, project_root: Path) -> list[dict[str, Any]]:
+def _output_files(stems_dir: Path, project_root: Path) -> list[dict[str, Any]]:
     root = project_root.resolve()
     results: list[dict[str, Any]] = []
-    for candidate in sorted(run_dir.rglob("*")):
+    for candidate in sorted(stems_dir.rglob("*")):
         candidate = project_path(candidate, root)
-        if not candidate.is_file() or candidate.suffix.lower() not in AUDIO_SUFFIXES:
+        if not candidate.is_file() or candidate.suffix.lower() not in OUTPUT_AUDIO_SUFFIXES:
             continue
         results.append(
             {
@@ -396,6 +470,20 @@ def _validate_stem_alignment(input_info: dict[str, Any], outputs: list[dict[str,
             raise SeparationError("模型输出的 stems 时长不一致，无法保证同步。")
     if abs(reference["duration_seconds"] - input_info["duration_seconds"]) > 0.1:
         raise SeparationError("模型输出时长与输入音频相差超过 100 ms。")
+
+
+def _validate_stem_names(expected_stems: list[str], outputs: list[dict[str, Any]]) -> None:
+    actual = set()
+    for output in outputs:
+        filename = Path(output["path"]).stem.casefold()
+        actual.add(filename.rsplit("_", maxsplit=1)[-1])
+    expected = {stem.casefold() for stem in expected_stems}
+    if actual != expected:
+        missing = sorted(expected - actual)
+        unexpected = sorted(actual - expected)
+        raise SeparationError(
+            f"模型输出轨道名称与声明不符；缺少：{missing or '无'}；额外：{unexpected or '无'}。"
+        )
 
 
 def _run_process(command: list[str], env: dict[str, str], log_path: Path, root: Path) -> int:
@@ -431,6 +519,29 @@ def _run_process(command: list[str], env: dict[str, str], log_path: Path, root: 
             raise
 
 
+def _decode_input_audio(
+    input_path: Path,
+    output_path: Path,
+    log_path: Path,
+    project_root: Path = PROJECT_ROOT,
+) -> dict[str, Any]:
+    root = project_root.resolve()
+    safe_output = project_path(output_path, root)
+    command = build_audio_decode_command(input_path, safe_output, root)
+    exit_code = _run_process(command, project_environment(root), log_path, root)
+    if exit_code != 0:
+        raise SeparationError(
+            f"FFmpeg 音轨抽取退出码为 {exit_code}；详细信息见 {log_path.relative_to(root)}。"
+        )
+    if not safe_output.is_file() or safe_output.stat().st_size <= 44:
+        raise SeparationError(f"FFmpeg 未生成有效 WAV 音轨；日志：{log_path.relative_to(root)}。")
+    return {
+        "bytes": safe_output.stat().st_size,
+        "sha256": sha256_file(safe_output),
+        "media": _probe_audio(safe_output, root),
+    }
+
+
 def _relative_command(command: list[str], root: Path) -> list[str]:
     result = []
     for value in command:
@@ -445,8 +556,11 @@ def _manifest_base(
     run_id: str,
     audio_path: Path,
     audio_sha256: str,
+    input_media: dict[str, Any],
     model_id: str,
     run_dir: Path,
+    decoded_audio_path: Path,
+    decode_command: list[str],
     command: list[str],
     project_root: Path,
 ) -> dict[str, Any]:
@@ -466,12 +580,20 @@ def _manifest_base(
             "path": audio_path.relative_to(root).as_posix(),
             "bytes": audio_path.stat().st_size,
             "sha256": audio_sha256,
+            "media": input_media,
+        },
+        "decoded_audio": {
+            "path": decoded_audio_path.relative_to(root).as_posix(),
+            "bytes": None,
+            "sha256": None,
             "media": None,
         },
         "output_dir": run_dir.relative_to(root).as_posix(),
+        "preprocess_command": _relative_command(decode_command, root),
         "command": _relative_command(command, root),
         "backend": None,
         "outputs": [],
+        "preprocess_log": (run_dir / "ffmpeg.log").relative_to(root).as_posix(),
         "log": (run_dir / "pymss.log").relative_to(root).as_posix(),
         "error": None,
     }
@@ -486,7 +608,7 @@ def _ensure_project_deployment(root: Path) -> None:
 
 def execute_separation(
     audio_path: Path,
-    model_id: str = "HTDemucs4",
+    model_id: str = DEFAULT_MODEL_ID,
     project_root: Path = PROJECT_ROOT,
     dry_run: bool = False,
 ) -> tuple[int, Path | None]:
@@ -499,7 +621,9 @@ def execute_separation(
     run_id = make_run_id(audio_path, audio_sha256)
     run_dir = project_path(root / "runs" / run_id, root)
     stems_dir = project_path(run_dir / "stems", root)
-    command = build_pymss_command(audio_path, stems_dir, model_id, root)
+    decoded_audio_path = project_path(run_dir / "decoded_audio.wav", root)
+    decode_command = build_audio_decode_command(audio_path, decoded_audio_path, root)
+    command = build_pymss_command(decoded_audio_path, stems_dir, model_id, root)
 
     if dry_run:
         print(json.dumps({
@@ -507,11 +631,14 @@ def execute_separation(
             "model": model_id,
             "expected_stems": MODEL_SPECS[model_id]["expected_stems"],
             "run_dir": run_dir.relative_to(root).as_posix(),
+            "preprocess_command": _relative_command(decode_command, root),
             "command": _relative_command(command, root),
         }, ensure_ascii=False, indent=2))
         return 0, None
 
     _ensure_project_deployment(root)
+    _ensure_model_assets(model_id, root)
+    input_media = _probe_audio(audio_path, root)
     project_path(run_dir.parent, root)
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     project_path(run_dir.parent, root)
@@ -520,22 +647,42 @@ def execute_separation(
     stems_dir.mkdir()
     project_path(stems_dir, root)
     log_path = run_dir / "pymss.log"
-    manifest = _manifest_base(run_id, audio_path, audio_sha256, model_id, run_dir, command, root)
+    preprocess_log_path = run_dir / "ffmpeg.log"
+    manifest = _manifest_base(
+        run_id,
+        audio_path,
+        audio_sha256,
+        input_media,
+        model_id,
+        run_dir,
+        decoded_audio_path,
+        decode_command,
+        command,
+        root,
+    )
     manifest_path = run_dir / "manifest.json"
     _write_manifest(run_dir, manifest, root)
 
     try:
+        manifest["status"] = "preprocessing"
+        manifest["started_at_utc"] = _utc_now()
+        _write_manifest(run_dir, manifest, root)
+        manifest["decoded_audio"].update(
+            _decode_input_audio(audio_path, decoded_audio_path, preprocess_log_path, root)
+        )
+        _write_manifest(run_dir, manifest, root)
+
         with gpu_lock(root):
             manifest["status"] = "running"
-            manifest["started_at_utc"] = _utc_now()
             manifest["backend"] = check_backend(root)
-            manifest["input"]["media"] = _probe_audio(audio_path, root)
             _write_manifest(run_dir, manifest, root)
             process_exit = _run_process(command, project_environment(root), log_path, root)
 
-        manifest["outputs"] = _output_files(run_dir, root)
+        manifest["outputs"] = _output_files(stems_dir, root)
         if sha256_file(audio_path) != audio_sha256:
             raise SeparationError("推理期间输入文件发生变化，已将任务标记失败并保留产物。")
+        if sha256_file(decoded_audio_path) != manifest["decoded_audio"]["sha256"]:
+            raise SeparationError("推理期间项目内解码音频发生变化，已将任务标记失败并保留产物。")
         if process_exit != 0:
             raise SeparationError(f"Pymss 退出码为 {process_exit}；详细信息见 {log_path.relative_to(root)}。")
         if len(manifest["outputs"]) != len(MODEL_SPECS[model_id]["expected_stems"]):
@@ -543,7 +690,8 @@ def execute_separation(
                 f"Pymss 应生成 {len(MODEL_SPECS[model_id]['expected_stems'])} 个 stems，实际检测到 "
                 f"{len(manifest['outputs'])} 个；详情见 {log_path.relative_to(root)}。"
             )
-        _validate_stem_alignment(manifest["input"]["media"], manifest["outputs"])
+        _validate_stem_names(MODEL_SPECS[model_id]["expected_stems"], manifest["outputs"])
+        _validate_stem_alignment(manifest["decoded_audio"]["media"], manifest["outputs"])
 
         manifest["status"] = "completed"
         manifest["finished_at_utc"] = _utc_now()
@@ -555,14 +703,14 @@ def execute_separation(
         manifest["status"] = "interrupted"
         manifest["finished_at_utc"] = _utc_now()
         manifest["error"] = "用户中断；已保留已有日志和产物。"
-        manifest["outputs"] = _output_files(run_dir, root)
+        manifest["outputs"] = _output_files(stems_dir, root)
         _write_manifest(run_dir, manifest, root)
         return 130, run_dir
     except Exception as error:
         manifest["status"] = "failed"
         manifest["finished_at_utc"] = _utc_now()
         manifest["error"] = str(error)
-        manifest["outputs"] = _output_files(run_dir, root)
+        manifest["outputs"] = _output_files(stems_dir, root)
         _write_manifest(run_dir, manifest, root)
         raise
 
@@ -576,8 +724,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="在项目 input/ 中使用本地 Pymss CUDA 模型执行音轨分离。"
     )
-    parser.add_argument("audio", nargs="?", help="项目 input/ 内的音频文件")
-    parser.add_argument("--model", choices=tuple(MODEL_SPECS), default="HTDemucs4")
+    parser.add_argument("audio", nargs="?", help="项目 input/ 内的音频文件或带音轨的视频文件")
+    parser.add_argument("--model", choices=tuple(MODEL_SPECS), default=DEFAULT_MODEL_ID)
     parser.add_argument("--download-model", choices=tuple(MODEL_SPECS), help="预先下载一个允许的模型到项目 models/，不运行推理")
     parser.add_argument("--source", choices=("modelscope", "huggingface", "hf-mirror"), default="modelscope")
     parser.add_argument("--check-backend", action="store_true", help="检查固定版本的 Pymss、PyTorch 和 CUDA GPU")
@@ -606,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"模型下载失败：{error}", file=sys.stderr)
             return 1
     if not args.audio:
-        parser.error("需要指定 input/ 目录内的音频文件；例如：pnpm run separate -- input/short.wav")
+        parser.error("需要指定 input/ 目录内含音轨的媒体文件；例如：pnpm run separate -- input/short.wav 或 input/video.mp4")
 
     try:
         status, _ = execute_separation(args.audio, args.model, dry_run=args.dry_run)
