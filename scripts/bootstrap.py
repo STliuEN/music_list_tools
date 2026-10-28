@@ -28,8 +28,17 @@ CACHE_DIRS = (
     "cache/tmp",
     "cache/pip",
     "cache/huggingface",
+    "cache/huggingface/hub",
+    "cache/modelscope",
     "cache/torch",
+    "cache/torch-inductor",
+    "cache/torch-extensions",
+    "cache/triton",
+    "cache/cuda",
     "cache/xdg",
+    "cache/xdg/config",
+    "cache/xdg/data",
+    "cache/xdg/state",
     "cache/pycache",
 )
 
@@ -141,8 +150,17 @@ def _cache_environment(root: Path) -> dict[str, str]:
         "TMPDIR": "cache/tmp",
         "PIP_CACHE_DIR": "cache/pip",
         "HF_HOME": "cache/huggingface",
+        "HUGGINGFACE_HUB_CACHE": "cache/huggingface/hub",
+        "MODELSCOPE_CACHE": "cache/modelscope",
         "TORCH_HOME": "cache/torch",
+        "TORCHINDUCTOR_CACHE_DIR": "cache/torch-inductor",
+        "TORCH_EXTENSIONS_DIR": "cache/torch-extensions",
+        "TRITON_CACHE_DIR": "cache/triton",
+        "CUDA_CACHE_PATH": "cache/cuda",
         "XDG_CACHE_HOME": "cache/xdg",
+        "XDG_CONFIG_HOME": "cache/xdg/config",
+        "XDG_DATA_HOME": "cache/xdg/data",
+        "XDG_STATE_HOME": "cache/xdg/state",
         "PYTHONPYCACHEPREFIX": "cache/pycache",
     }
     for name, relative in mapping.items():
@@ -476,12 +494,16 @@ def verify_deployment(root: Path = PROJECT_ROOT) -> tuple[Path, Path, Path]:
         cache_path = project_path(root / relative, root)
         if not cache_path.is_dir():
             raise DeploymentError(f"Project cache directory is missing: {cache_path}")
+    plugin_path = project_path(root / "state" / "pymss-plugins", root)
+    if not plugin_path.is_dir():
+        raise DeploymentError(f"Project Pymss plugin directory is missing: {plugin_path}")
     return python_path, ffmpeg, ffprobe
 
 
 def deploy(root: Path = PROJECT_ROOT) -> tuple[Path, Path, Path]:
     root = root.resolve()
     env = _cache_environment(root)
+    ensure_directory("state/pymss-plugins", root)
     os.environ.update(env)
     lock, archive_is_zip = _platform_lock(root)
     archive = _download_archive(lock, root)

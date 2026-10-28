@@ -183,7 +183,7 @@ configs/                 project.yaml, engines/, workflows/
 
 先完成阶段 0 与阶段 1：把本机依赖和缓存限制在项目目录内，然后用一段短样本完成 Pymss 人声与四轨基准。此时同步确定 Worker、任务和 manifest 的字段；通过短测后再实现 SQLite dispatcher。MCP 设计在核心接口阶段冻结，MCP 服务端可在调度核心稳定后交付，避免入口层绕过队列或 GPU 锁。
 
-当前仓库提供 `scripts/doctor.py` 作为阶段 0 的只读诊断入口，并以单元测试验证项目根目录与归档解包边界。WSL/Linux x86_64 的项目内 Python、锁定哈希的 LGPL FFmpeg/ffprobe 和缓存路径已部署并通过诊断。运行入口为 `pnpm run env:deploy`、`pnpm run env:verify`、`pnpm run doctor`、`pnpm test`；`pnpm start` 打开已激活的 Bash 子 shell，当前 shell 手动激活命令为 `source scripts/project_env.sh`。部署完成不代表 Pymss 或短音频验收已通过。
+当前仓库提供 `scripts/doctor.py` 作为阶段 0 的只读诊断入口，并以单元测试验证项目根目录与归档解包边界。WSL/Linux x86_64 的项目内 Python、锁定哈希的 LGPL FFmpeg/ffprobe、缓存路径和 Pymss CUDA 后端均已部署；后端检查识别到 RTX 5070 Ti，24 项测试通过。四轨模型 `HTDemucs4` 已下载到项目 `models/`。运行入口为 `pnpm run env:deploy`、`pnpm run env:verify`、`pnpm run doctor`、`pnpm test`；`pnpm start` 打开已激活的 Bash 子 shell，当前 shell 手动激活命令为 `source scripts/project_env.sh`。真实短音频推理仍待用户提供歌曲后验收；人声模型尚未下载。
 
 ## 交接时需要记录
 

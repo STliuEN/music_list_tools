@@ -1,0 +1,5 @@
+# Direct runtime pins. Full transitive constraints are in requirements-pymss.lock.txt.
+# CUDA 12.8 wheels are selected from the PyTorch index by scripts/install_backend.py.
+torch==2.9.1+cu128
+torchvision==0.24.1+cu128
+pymss==2.1.12

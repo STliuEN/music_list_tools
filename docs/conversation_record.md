@@ -32,7 +32,7 @@
 
 - 没有使用同一首日摇 / 术力口音频对全部模型做盲听或客观对照。
 - WSL/Linux x86_64 的项目内 Python 3.11.7、固定哈希的 LGPL FFmpeg/ffprobe 9.0 和缓存路径已部署；doctor 与路径安全测试通过。尚未在 Windows 原生 PowerShell 环境执行部署。
-- 未安装 Pymss Studio、audio-separator、Demucs 或 MSST 模型。
+- Pymss 命令行后端已安装；尚未安装 Pymss Studio、audio-separator、Demucs 或 MSST。
 - 尚未实现统一的 Python 调度器、任务数据库和试听页面。
 - 尚未确认每个计划模型在当前 Pymss 版本中的具体 catalog 名称和权重许可。
 
@@ -42,4 +42,5 @@
 - pnpm 是项目命令入口，Python venv 是实际隔离环境；不安装 Node 依赖。
 - WSL 环境保存在 `envs/linux-x86_64/`，便携 FFmpeg 保存在 `tooling/ffmpeg/linux-x86_64/`，部署产物与缓存留在项目根目录内。
 - 使用 `pnpm start` 打开已激活的交互式 Bash 子 shell，或在当前 Bash 终端运行 `source scripts/project_env.sh`。
-- 模型尚未安装。准备好短测试音频后，再进入 Pymss/分轨基准验证阶段。
+- WSL/Linux 项目内 Pymss CUDA 后端已安装并通过 `pnpm run backend:check`；PyTorch 为 2.9.1+cu128，CUDA 12.8。四轨模型 `HTDemucs4` 已预下载；人声模型 `bs_roformer_voc_hyperacev2` 尚未下载。
+- 已新增 `app/separate.py`、Pymss CUDA 后端安装器和 pnpm 分轨入口；默认运行命令为 `pnpm run separate -- input/song.wav`。当前 `input/` 没有用户歌曲，因此还未完成真实推理验收；准备好歌曲后检查输出 stems、日志和 manifest。
