@@ -1,0 +1,71 @@
+# 这是外层调度器的拟议配置，不是 Pymss 官方 YAML 格式。
+# dispatcher.py 需要根据 engine 字段选择对应 Worker。
+# 相对目录均以项目根目录为基准。
+
+project: japanese_rock_vocaloid_stems
+settings:
+  device: cuda:0
+  gpu_concurrency: 1
+  intermediate_format: wav_float32
+  sample_rate: 44100
+  cache_dir: cache
+  run_dir: runs
+  output_dir: outputs
+
+stages:
+  - id: vocals_roformer
+    engine: pymss
+    model: bs_roformer_voc_hyperacev2
+    stems: [vocals]
+    params:
+      batch_size: 1
+
+  - id: vocals_uvr_kim
+    engine: audio-separator
+    model: Kim_Vocal_2
+    stems: [vocals]
+    params:
+      output_format: wav
+
+  - id: vocals_mdx
+    engine: audio-separator
+    model: model_vocals_mdx23c_sdr_10.17
+    stems: [vocals]
+    params:
+      output_format: wav
+
+  - id: four_stem
+    engine: pymss
+    model: htdemucs
+    stems: [vocals, drums, bass, other]
+    params:
+      batch_size: 1
+
+  - id: drums_specialist
+    engine: audio-separator
+    model: DrumSep_MDX23C
+    stems: [drums]
+    params:
+      output_format: wav
+
+  - id: guitar_piano_fallback
+    engine: demucs
+    model: htdemucs_6s
+    stems: [guitar, piano]
+    params:
+      float32: true
+
+  - id: vocals_ensemble
+    engine: pymss-ensemble
+    inputs:
+      - vocals_roformer.vocals
+      - vocals_uvr_kim.vocals
+      - vocals_mdx.vocals
+    algorithm: avg_wave
+    weights: [1.0, 0.8, 0.7]
+    output: vocals_ensemble.wav
+
+outputs:
+  save_raw_model_outputs: true
+  save_manifest: true
+  export_formats: [wav, flac]

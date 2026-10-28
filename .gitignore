@@ -1,0 +1,37 @@
+# Python environments and generated files
+.venv/
+envs/
+node_modules/
+.pnpm-store/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Audio, model weights, and run artifacts stay out of Git
+input/*
+!input/.gitkeep
+models/*
+!models/.gitkeep
+cache/*
+!cache/.gitkeep
+runs/*
+!runs/.gitkeep
+outputs/*
+!outputs/.gitkeep
+logs/*
+!logs/.gitkeep
+state/*
+!state/.gitkeep
+
+# Local tooling downloads
+tooling/*
+!tooling/.gitkeep
+!tooling/ffmpeg.lock.json
+!tooling/ffmpeg.linux.lock.json

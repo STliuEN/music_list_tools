@@ -1,0 +1,16 @@
+{
+  "name": "music-tools-local-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.28.5",
+  "description": "pnpm command entrypoints for the project-local WSL Python environment",
+  "scripts": {
+    "env:deploy": "PYTHONDONTWRITEBYTECODE=1 python3 scripts/bootstrap.py",
+    "env:verify": "PYTHONDONTWRITEBYTECODE=1 envs/linux-x86_64/bin/python scripts/bootstrap.py --verify",
+    "env:python": "PYTHONDONTWRITEBYTECODE=1 bash scripts/python.sh",
+    "doctor": "PYTHONDONTWRITEBYTECODE=1 envs/linux-x86_64/bin/python scripts/doctor.py",
+    "doctor:json": "PYTHONDONTWRITEBYTECODE=1 envs/linux-x86_64/bin/python scripts/doctor.py --json",
+    "test": "PYTHONDONTWRITEBYTECODE=1 envs/linux-x86_64/bin/python -m unittest discover -s tests -v",
+    "start": "bash scripts/start.sh"
+  }
+}

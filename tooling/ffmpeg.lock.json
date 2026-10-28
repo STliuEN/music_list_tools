@@ -1,0 +1,8 @@
+{
+  "name": "FFmpeg",
+  "version": "9.0",
+  "license": "LGPL-3.0-or-later",
+  "asset": "ffmpeg-n9.0-latest-win64-lgpl-9.0.zip",
+  "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-9.0.zip",
+  "sha256": "c1044833f3e9b30de2e3d80faef815998624d568fee0493eb49ecb13e5ef0980"
+}
