@@ -435,17 +435,39 @@ def merge_tracks_cli(args: argparse.Namespace) -> None:
         compacted.append(cbars)
 
     out_dir = Path(args.out_dir)
-    _pack_chunks(
-        mbs=mbs,
-        compacted_tracks=compacted,
-        is_tab_flags=is_tab_flags,
-        out_dir=out_dir,
-        prefix="chunk",
-        max_bytes=args.max_bytes,
-        first_chunk_headers=headers,
-        metadata=base_spec.get("metadata"),
-        tempo_points=base_spec.get("tempo_points"),
-    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if getattr(args, "single_spec_out", None):
+        single_tracks = []
+        for ti, cbars in enumerate(compacted):
+            t_obj = dict(headers[ti]) if ti < len(headers) else {}
+            t_obj["staves"] = [{"bars": cbars}]
+            single_tracks.append(t_obj)
+        single_spec = {
+            "schema": "guitarpromcp.p8",
+            "version": 1,
+            "master_bars": mbs,
+            "tracks": single_tracks,
+        }
+        if base_spec.get("metadata"):
+            single_spec["metadata"] = base_spec["metadata"]
+        if base_spec.get("tempo_points"):
+            single_spec["tempo_points"] = base_spec["tempo_points"]
+        sp = Path(args.single_spec_out)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps(single_spec, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"Wrote single-file spec ({sp.stat().st_size} bytes) to {sp}")
+    else:
+        _pack_chunks(
+            mbs=mbs,
+            compacted_tracks=compacted,
+            is_tab_flags=is_tab_flags,
+            out_dir=out_dir,
+            prefix="chunk",
+            max_bytes=args.max_bytes,
+            first_chunk_headers=headers,
+            metadata=base_spec.get("metadata"),
+            tempo_points=base_spec.get("tempo_points"),
+        )
     (out_dir / "sections_to_apply.json").write_text(
         json.dumps({"sections": sections, "double_bars": double_bars}, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -499,6 +521,7 @@ def main() -> None:
     p_mt.add_argument("--out-dir", required=True)
     p_mt.add_argument("--max-bytes", type=int, default=70000)
     p_mt.add_argument("--add-vocal-preview", action="store_true", help="Optional: add extra single-line Vocal (Preview) track")
+    p_mt.add_argument("--single-spec-out", default="", help="Write full song as one UTF-8 JSON for GuitarProMCP spec_path (skips <=70KB chunking)")
 
     p_prep = sub.add_parser("prepare-import", help="Merge multi-track batch chunks for gp_import_json(append)")
     p_prep.add_argument("--batches", nargs="+", required=True)
