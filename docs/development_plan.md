@@ -1,5 +1,10 @@
 # 项目开发计划
 
+> **2026-12-16 架构定位更新（与 Windows 侧 `song-studio-hub` 分开部署协同）**
+> 本仓库现明确收敛为整套音乐制作与演出现场工作台的 **WSL2 本地 GPU 音频计算节点**：
+> - **当前主力能力（已落地且够用）**：`BS-Roformer-SW` 六轨分轨 + `app/dispatcher.py` 轻量持久调度与 `state/dispatcher.lock` / `state/gpu.lock` 并发保护 + `app/mcp_server.py` Client-neutral MCP 服务 + `outputs/<歌名>/<时间>_<模型>/` 扁平输出 + `app/amt_transkun.py`（供 `song-studio-hub` 按需调用 `.venv-amt` 的 Transkun v2，共享同一把 GPU 锁）。
+> - **降级为远期备选（暂不投入）**：下方早期规划中的“阶段 2 SQLite 完整任务队列、阶段 3 接入 audio-separator/Demucs/MSST 多引擎 Worker、阶段 5 多模型融合、阶段 6 Windows 原生完整移植”均降级为远期备选——除非遇到 `BS-Roformer-SW` 无法胜任的真实曲目痛点，否则不再做重，重心全面服务于与 `song-studio-hub` 的端到端制作与演出闭环。
+
 ## 目标
 
 在当前项目根目录内落地可复现的本地多模型音轨分离工作流。先验证单模型和短音频，再建设外层调度器；同一套调度核心同时供命令行、Agent 和 MCP 客户端调用。后续增加模型或入口时，不改变 GPU 并发控制、任务记录和结果追溯规则。
@@ -183,7 +188,7 @@ configs/                 project.yaml, engines/, workflows/
 
 先完成阶段 0 与阶段 1：把本机依赖和缓存限制在项目目录内，然后用一段短样本完成 Pymss 人声与四轨基准。此时同步确定 Worker、任务和 manifest 的字段；通过短测后再实现 SQLite dispatcher。MCP 设计在核心接口阶段冻结，MCP 服务端可在调度核心稳定后交付，避免入口层绕过队列或 GPU 锁。
 
-当前仓库提供 `scripts/doctor.py` 作为阶段 0 的只读诊断入口，并以单元测试验证项目根目录与归档解包边界。WSL/Linux x86_64 的项目内 Python、锁定哈希的 LGPL FFmpeg/ffprobe、缓存路径和 Pymss CUDA 后端均已部署；后端检查识别到 RTX 5070 Ti，28 项测试通过。四轨模型 `HTDemucs4` 已下载到项目 `models/`。运行入口为 `pnpm run env:deploy`、`pnpm run env:verify`、`pnpm run doctor`、`pnpm test`；`pnpm start` 打开已激活的 Bash 子 shell，当前 shell 手动激活命令为 `source scripts/project_env.sh`。`input/hibana.mp4` 已完成真实分轨验收；人声模型尚未下载。
+当前仓库提供 `scripts/doctor.py` 作为阶段 0 的只读诊断入口，并以单元测试验证项目根目录与归档解包边界。WSL/Linux x86_64 的项目内 Python、锁定哈希的 LGPL FFmpeg/ffprobe、缓存路径和 Pymss CUDA 后端均已部署；后端检查识别到 RTX 5070 Ti，28 项测试通过。四轨模型 `HTDemucs4` 已下载到项目 `models/`。运行入口为 `pnpm run env:deploy`、`pnpm run env:verify`、`pnpm run doctor`、`pnpm test`；`pnpm start` 打开已激活的 Bash 子 shell，当前 shell 手动激活命令为 `source scripts/project_env.sh`。MP4 测试视频已完成真实分轨验收；人声模型尚未下载。
 
 ## 交接时需要记录
 

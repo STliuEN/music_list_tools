@@ -1,5 +1,7 @@
 # Python environments and generated files
 .venv/
+.venv-amt/
+.agent-runs/
 envs/
 node_modules/
 .pnpm-store/
@@ -14,6 +16,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+.codex/config.toml
+.mcp.json
 
 # Audio, model weights, and run artifacts stay out of Git
 input/*

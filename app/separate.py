@@ -32,7 +32,7 @@ OUTPUT_AUDIO_SUFFIXES = {".aac", ".aiff", ".flac", ".m4a", ".mp3", ".ogg", ".opu
 
 MODEL_SPECS = {
     "BS-Roformer-SW": {
-        "description": "效果优先六轨候选：vocals、drums、bass、other、guitar、piano；尚待 Hibana 试听对比",
+        "description": "效果优先六轨候选：vocals、drums、bass、other、guitar、piano；尚待实际试听对比",
         "expected_stems": ["vocals", "drums", "bass", "other", "guitar", "piano"],
         "model_files": [
             "music_stems/six_stem/BS-Roformer-SW.ckpt",
@@ -124,13 +124,65 @@ def resolve_audio_input(raw_path: str | Path, project_root: Path = PROJECT_ROOT)
 
 
 def _safe_stem(stem: str) -> str:
-    normalized = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")
-    return (normalized or "audio")[:48]
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]+', "_", stem)
+    cleaned = re.sub(r"\s+", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("._-")
+    cleaned = cleaned[:48].strip("._-")
+    if not cleaned or cleaned in {".", ".."}:
+        return "audio"
+    return cleaned
 
 
 def make_run_id(audio_path: Path, input_sha256: str) -> str:
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return f"{timestamp}-{_safe_stem(audio_path.stem)}-{input_sha256[:10]}-{uuid.uuid4().hex[:6]}"
+
+
+def reserve_output_dir(
+    song_name: str,
+    model_id: str,
+    project_root: Path = PROJECT_ROOT,
+) -> tuple[str, Path]:
+    root = project_root.resolve()
+    safe_song = _safe_stem(song_name)
+    safe_model = _safe_stem(model_id)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+    song_parent = project_path(root / "outputs" / safe_song, root)
+    base_name = f"{stamp}_{safe_model}"
+    candidate = project_path(song_parent / base_name, root)
+    index = 2
+    while candidate.exists():
+        candidate = project_path(song_parent / f"{base_name}_{index:02d}", root)
+        index += 1
+    run_id = f"{safe_song}/{candidate.name}"
+    return run_id, candidate
+
+
+def _flatten_and_rename_stems(stems_dir: Path, song_name: str, project_root: Path) -> None:
+    root = project_root.resolve()
+    safe_song = _safe_stem(song_name)
+    candidates = [
+        project_path(p, root)
+        for p in sorted(stems_dir.rglob("*"))
+        if p.is_file() and p.suffix.lower() in OUTPUT_AUDIO_SUFFIXES
+    ]
+    planned: list[tuple[Path, Path]] = []
+    seen_targets: set[Path] = set()
+    for src in candidates:
+        stem_label = src.stem.rsplit("_", maxsplit=1)[-1]
+        target = project_path(stems_dir / f"{safe_song}_{stem_label}{src.suffix.lower()}", root)
+        if target in seen_targets:
+            raise SeparationError(f"分轨重命名冲突：{target.name}")
+        seen_targets.add(target)
+        planned.append((src, target))
+    for src, target in planned:
+        if src != target:
+            src.replace(target)
+    for sub in sorted((p for p in stems_dir.rglob("*") if p.is_dir()), reverse=True):
+        try:
+            sub.rmdir()
+        except OSError:
+            pass
 
 
 def build_pymss_command(
@@ -611,6 +663,7 @@ def execute_separation(
     model_id: str = DEFAULT_MODEL_ID,
     project_root: Path = PROJECT_ROOT,
     dry_run: bool = False,
+    name: str | None = None,
 ) -> tuple[int, Path | None]:
     root = project_root.resolve()
     audio_path = resolve_audio_input(audio_path, root)
@@ -618,8 +671,8 @@ def execute_separation(
         raise SeparationError(f"模型不在当前允许列表中：{model_id}")
 
     audio_sha256 = sha256_file(audio_path)
-    run_id = make_run_id(audio_path, audio_sha256)
-    run_dir = project_path(root / "runs" / run_id, root)
+    song_name = _safe_stem(name) if name else _safe_stem(audio_path.stem)
+    run_id, run_dir = reserve_output_dir(song_name, model_id, root)
     stems_dir = project_path(run_dir / "stems", root)
     decoded_audio_path = project_path(run_dir / "decoded_audio.wav", root)
     decode_command = build_audio_decode_command(audio_path, decoded_audio_path, root)
@@ -628,6 +681,7 @@ def execute_separation(
     if dry_run:
         print(json.dumps({
             "input": audio_path.relative_to(root).as_posix(),
+            "song_name": song_name,
             "model": model_id,
             "expected_stems": MODEL_SPECS[model_id]["expected_stems"],
             "run_dir": run_dir.relative_to(root).as_posix(),
@@ -678,13 +732,15 @@ def execute_separation(
             _write_manifest(run_dir, manifest, root)
             process_exit = _run_process(command, project_environment(root), log_path, root)
 
-        manifest["outputs"] = _output_files(stems_dir, root)
         if sha256_file(audio_path) != audio_sha256:
             raise SeparationError("推理期间输入文件发生变化，已将任务标记失败并保留产物。")
         if sha256_file(decoded_audio_path) != manifest["decoded_audio"]["sha256"]:
             raise SeparationError("推理期间项目内解码音频发生变化，已将任务标记失败并保留产物。")
         if process_exit != 0:
+            manifest["outputs"] = _output_files(stems_dir, root)
             raise SeparationError(f"Pymss 退出码为 {process_exit}；详细信息见 {log_path.relative_to(root)}。")
+        _flatten_and_rename_stems(stems_dir, song_name, root)
+        manifest["outputs"] = _output_files(stems_dir, root)
         if len(manifest["outputs"]) != len(MODEL_SPECS[model_id]["expected_stems"]):
             raise SeparationError(
                 f"Pymss 应生成 {len(MODEL_SPECS[model_id]['expected_stems'])} 个 stems，实际检测到 "
@@ -726,6 +782,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("audio", nargs="?", help="项目 input/ 内的音频文件或带音轨的视频文件")
     parser.add_argument("--model", choices=tuple(MODEL_SPECS), default=DEFAULT_MODEL_ID)
+    parser.add_argument("--name", help="可选自定义歌名（用于输出目录与分轨文件命名，支持中/日/英文）")
     parser.add_argument("--download-model", choices=tuple(MODEL_SPECS), help="预先下载一个允许的模型到项目 models/，不运行推理")
     parser.add_argument("--source", choices=("modelscope", "huggingface", "hf-mirror"), default="modelscope")
     parser.add_argument("--check-backend", action="store_true", help="检查固定版本的 Pymss、PyTorch 和 CUDA GPU")
@@ -757,7 +814,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("需要指定 input/ 目录内含音轨的媒体文件；例如：pnpm run separate -- input/short.wav 或 input/video.mp4")
 
     try:
-        status, _ = execute_separation(args.audio, args.model, dry_run=args.dry_run)
+        status, _ = execute_separation(args.audio, args.model, dry_run=args.dry_run, name=args.name)
         return status
     except (SeparationError, DeploymentError, OSError) as error:
         print(f"分轨失败：{error}", file=sys.stderr)

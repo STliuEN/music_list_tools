@@ -6,7 +6,7 @@
 
 | 模型 ID | 轨道 | 权重大小 | 项目定位 | 状态 |
 |---|---|---:|---|---|
-| `BS-Roformer-SW` | vocals、drums、bass、other、guitar、piano | 约 699 MB | 当前默认的效果优先六轨候选 | 已接入；运行 Hibana 对比前不宣称客观最佳 |
+| `BS-Roformer-SW` | vocals、drums、bass、other、guitar、piano | 约 699 MB | 当前默认的效果优先六轨候选 | 已接入；完成试听对比前不宣称客观最佳 |
 | `logic_bs_roformer` | vocals、drums、bass、other、guitar、piano | 约 699 MB | 同架构六轨对比候选 | 已接入 |
 | `HTDemucs4_6stems` | vocals、drums、bass、other、guitar、piano | 约 55 MB | 轻量六轨基线 | 已接入 |
 | `HTDemucs4` | vocals、drums、bass、other | 约 84 MB | 兼容和速度基线 | 已接入 |
@@ -20,7 +20,7 @@ Pymss catalog 还列出 `mvsep_mega_model_bs_roformer_53_stems_v1`，约 1.37 GB
 
 ## 模型效果结论
 
-项目选择 `BS-Roformer-SW` 作为默认六轨候选，是为了优先测试多轨 RoFormer；这不是基于本项目 Hibana 音频完成的盲听排名。三个六轨模型都已在 Pymss catalog 标为支持，target 列表相同；catalog 没有音质、VRAM 或许可数据。权重文件大小不能说明分离质量。需要以同一首歌的实际听感、原曲重混、吉他和贝斯串音、鼓瞬态及人声混响尾巴为依据，在 `BS-Roformer-SW`、`logic_bs_roformer` 与 `HTDemucs4_6stems` 之间比较。
+项目选择 `BS-Roformer-SW` 作为默认六轨候选，是为了优先测试多轨 RoFormer；这不是基于实际音频完成的盲听排名。三个六轨模型都已在 Pymss catalog 标为支持，target 列表相同；catalog 没有音质、VRAM 或许可数据。权重文件大小不能说明分离质量。需要以同一首歌的实际听感、原曲重混、吉他和贝斯串音、鼓瞬态及人声混响尾巴为依据，在 `BS-Roformer-SW`、`logic_bs_roformer` 与 `HTDemucs4_6stems` 之间比较。
 
 权重分别受模型发布者许可约束；Pymss catalog 未提供明确许可字段，因此使用者应在公开或商业分发前核查各模型的原始发布页面。
 

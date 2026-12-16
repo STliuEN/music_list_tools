@@ -12,6 +12,7 @@ from app.separate import (
     MODEL_SPECS,
     SeparationError,
     _probe_audio,
+    _safe_stem,
     _validate_stem_alignment,
     _validate_stem_names,
     _ensure_model_assets,
@@ -271,9 +272,37 @@ class SeparationExecutionTests(SeparationTestCase):
         self.assertEqual(manifest["expected_stems"], MODEL_SPECS["HTDemucs4"]["expected_stems"])
         self.assertEqual(manifest["decoded_audio"]["media"]["sample_rate"], 44100)
         self.assertEqual(len(manifest["outputs"]), 4)
+        self.assertEqual(run_dir.parent.name, "short_test")
+        self.assertEqual(run_dir.parent.parent.name, "outputs")
         output = self.root / manifest["outputs"][0]["path"]
+        self.assertEqual(output.parent.name, "stems")
+        self.assertTrue(output.name.startswith("short_test_"))
         self.assertEqual(manifest["outputs"][0]["sha256"], hashlib.sha256(output.read_bytes()).hexdigest())
         self.assertTrue((run_dir / "pymss.log").is_file())
+
+    def test_unicode_name_custom_override_and_collision_suffix(self):
+        self.assertEqual(_safe_stem(" 爱言叶III  初音ミク / live?.wav "), "爱言叶III_初音ミク_live_.wav")
+        self.assertEqual(_safe_stem("../"), "audio")
+        with patch(
+            "app.separate._probe_audio",
+            return_value={"sample_rate": 44100, "channels": 2, "duration_seconds": 1.0},
+        ):
+            with (
+                patch("app.separate._ensure_project_deployment"),
+                patch("app.separate._decode_input_audio", side_effect=self._mock_decoder),
+                patch("app.separate.check_backend", return_value={"gpu_name": "test GPU"}),
+                patch("app.separate._run_process", side_effect=self._mock_runner),
+            ):
+                status1, dir1 = execute_separation(self.audio, "HTDemucs4", self.root, name="爱言叶III")
+                status2, dir2 = execute_separation(self.audio, "HTDemucs4", self.root, name="爱言叶III")
+
+        self.assertEqual(status1, 0)
+        self.assertEqual(status2, 0)
+        self.assertEqual(dir1.parent.name, "爱言叶III")
+        self.assertNotEqual(dir1, dir2)
+        self.assertTrue(dir2.name.endswith("_02"))
+        self.assertTrue((dir1 / "stems" / "爱言叶III_vocals.wav").is_file())
+        self.assertFalse((dir1 / "stems" / self.audio.stem).exists())
 
     def test_six_stem_model_records_all_declared_tracks(self):
         model_id = "BS-Roformer-SW"
@@ -313,12 +342,12 @@ class SeparationExecutionTests(SeparationTestCase):
                 with self.assertRaisesRegex(SeparationError, "退出码为 7"):
                     execute_separation(self.audio, "HTDemucs4", self.root)
 
-        runs = list((self.root / "runs").iterdir())
-        self.assertEqual(len(runs), 1)
-        manifest = json.loads((runs[0] / "manifest.json").read_text(encoding="utf-8"))
+        song_dirs = list((self.root / "outputs" / "short_test").iterdir())
+        self.assertEqual(len(song_dirs), 1)
+        manifest = json.loads((song_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["status"], "failed")
         self.assertEqual(manifest["error"].find("退出码为 7") >= 0, True)
-        self.assertTrue((runs[0] / "pymss.log").is_file())
+        self.assertTrue((song_dirs[0] / "pymss.log").is_file())
 
     def test_stem_alignment_rejects_mismatched_durations(self):
         input_info = {"sample_rate": 44100, "channels": 2, "duration_seconds": 10.0}
